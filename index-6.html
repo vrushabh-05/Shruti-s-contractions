@@ -1,0 +1,901 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>Tide — Contraction Timer</title>
+<meta name="theme-color" content="#0B1F24">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="description" content="A calm, beautiful contraction timer for labor.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&family=Space+Grotesk:wght@400;500;600;700&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  :root{
+    --ink: #0B1F24;
+    --ink-deep: #071619;
+    --foam: #EFF6F5;
+    --foam-dim: #B7CBC9;
+    --coral: #FF6F5E;
+    --coral-dim: #7A3A34;
+    --teal: #3FB6A8;
+    --teal-dim: #1E4A45;
+    --line: rgba(239,246,245,0.10);
+
+    --font-display: 'Fraunces', serif;
+    --font-mono: 'Space Grotesk', sans-serif;
+    --font-body: 'Manrope', sans-serif;
+
+    color-scheme: dark;
+  }
+
+  *{ box-sizing: border-box; }
+
+  html, body{
+    margin:0; padding:0; height:100%;
+    background: var(--ink);
+    color: var(--foam);
+    font-family: var(--font-body);
+    overflow-x: hidden;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-y: contain;
+  }
+
+  body{
+    display:flex;
+    flex-direction:column;
+    min-height:100dvh;
+    position:relative;
+  }
+
+  /* ---------- Ambient tide (signature element) ---------- */
+  .tide-stage{
+    position:fixed;
+    inset:0;
+    z-index:0;
+    overflow:hidden;
+    pointer-events:none;
+  }
+  .tide-stage svg{
+    position:absolute;
+    left:0; right:0; bottom:0;
+    width:100%;
+    height:70vh;
+    transition: transform 1.2s cubic-bezier(.4,0,.2,1), opacity 1.2s ease;
+  }
+  .wave-back{ opacity:0.35; }
+  .wave-front{ opacity:0.55; }
+
+  .wave-path{ fill: var(--teal-dim); transition: fill 1s ease; }
+  body.active .wave-path.back{ fill: var(--coral-dim); }
+  body.active .wave-path.front{ fill: var(--coral-dim); }
+
+  @keyframes drift{
+    from{ transform: translateX(0); }
+    to{ transform: translateX(-50%); }
+  }
+  .wave-group{ animation: drift 18s linear infinite; }
+  .wave-front .wave-group{ animation-duration: 11s; animation-direction: reverse; }
+  @media (prefers-reduced-motion: reduce){
+    .wave-group{ animation: none; }
+  }
+
+  /* ---------- Layout ---------- */
+  .app{
+    position:relative;
+    z-index:1;
+    flex:1;
+    display:flex;
+    flex-direction:column;
+    max-width:520px;
+    width:100%;
+    margin:0 auto;
+    padding: max(20px, env(safe-area-inset-top)) 20px max(20px, env(safe-area-inset-bottom));
+  }
+
+  header{
+    display:flex;
+    align-items:baseline;
+    justify-content:space-between;
+    padding: 6px 2px 0;
+  }
+  .wordmark{
+    font-family: var(--font-display);
+    font-weight:600;
+    font-size:19px;
+    letter-spacing:0.02em;
+    color:var(--foam);
+  }
+  .wordmark span{ color: var(--teal); }
+  body.active .wordmark span{ color: var(--coral); }
+  .tagline{
+    font-size:11px;
+    color:var(--foam-dim);
+    letter-spacing:0.08em;
+    text-transform:uppercase;
+  }
+
+  .stage{
+    flex:1;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    justify-content:center;
+    gap:6px;
+    padding: 30px 0 10px;
+    text-align:center;
+    min-height: 42vh;
+  }
+
+  .state-label{
+    font-size:13px;
+    letter-spacing:0.14em;
+    text-transform:uppercase;
+    color: var(--teal);
+    font-weight:600;
+    transition: color .4s ease;
+  }
+  body.active .state-label{ color: var(--coral); }
+
+  .clock{
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-weight:600;
+    font-size: clamp(58px, 18vw, 92px);
+    line-height:1;
+    letter-spacing:-0.01em;
+    margin: 6px 0 2px;
+  }
+
+  .sub-clock{
+    font-size:13px;
+    color:var(--foam-dim);
+    min-height:18px;
+  }
+
+  .action{
+    -webkit-appearance:none;
+    appearance:none;
+    border:none;
+    width:100%;
+    padding: 22px 24px;
+    border-radius: 20px;
+    font-family: var(--font-body);
+    font-weight:700;
+    font-size:18px;
+    letter-spacing:0.01em;
+    color: var(--ink-deep);
+    background: var(--teal);
+    box-shadow: 0 10px 30px -10px rgba(63,182,168,0.45);
+    transition: transform .15s ease, box-shadow .3s ease, background .3s ease;
+    cursor:pointer;
+  }
+  .action:active{ transform: scale(0.97); }
+  body.active .action{
+    background: var(--coral);
+    box-shadow: 0 10px 30px -8px rgba(255,111,94,0.5);
+  }
+  .action .hint{
+    display:block;
+    font-weight:500;
+    font-size:12px;
+    opacity:0.65;
+    margin-top:3px;
+  }
+
+  .undo-row{
+    display:flex;
+    justify-content:center;
+    padding-top: 12px;
+    min-height: 30px;
+  }
+  .undo{
+    background:none;
+    border:none;
+    color:var(--foam-dim);
+    font-size:13px;
+    font-family:var(--font-body);
+    text-decoration: underline;
+    text-underline-offset:3px;
+    cursor:pointer;
+    padding:6px 10px;
+  }
+  .undo:active{ opacity:0.6; }
+
+  .stats{
+    display:grid;
+    grid-template-columns: 1fr 1fr;
+    gap:1px;
+    background: var(--line);
+    border:1px solid var(--line);
+    border-radius:16px;
+    overflow:hidden;
+    margin: 8px 0 22px;
+  }
+  .stat{
+    background: var(--ink);
+    padding: 14px 16px;
+    text-align:center;
+  }
+  .stat .n{
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size:24px;
+    font-weight:600;
+  }
+  .stat .l{
+    font-size:10.5px;
+    color:var(--foam-dim);
+    text-transform:uppercase;
+    letter-spacing:0.09em;
+    margin-top:2px;
+  }
+
+  section.log{
+    border-top:1px solid var(--line);
+    padding-top:16px;
+  }
+  .log-head{
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    margin-bottom:10px;
+  }
+  .log-head h2{
+    font-family: var(--font-display);
+    font-size:16px;
+    font-weight:500;
+    margin:0;
+    color:var(--foam);
+  }
+  .clear-all{
+    background:none; border:none;
+    color:var(--foam-dim);
+    font-size:12px;
+    cursor:pointer;
+    font-family:var(--font-body);
+  }
+  .clear-all:active{ opacity:0.6; }
+
+  .empty{
+    color:var(--foam-dim);
+    font-size:13.5px;
+    line-height:1.5;
+    padding: 10px 2px 20px;
+  }
+
+  ul.entries{
+    list-style:none;
+    margin:0; padding:0;
+    display:flex;
+    flex-direction:column;
+  }
+  ul.entries li{
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    padding:13px 4px;
+    border-bottom:1px solid var(--line);
+    font-size:14px;
+  }
+  ul.entries li:last-child{ border-bottom:none; }
+  .entry-time{ color: var(--foam-dim); font-size:12.5px; width:78px; flex-shrink:0; }
+  .entry-dur{
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-weight:600;
+    flex:1;
+    text-align:center;
+  }
+  .entry-gap{ color: var(--foam-dim); font-size:12.5px; width:96px; text-align:right; flex-shrink:0; }
+
+  footer{
+    text-align:center;
+    padding: 22px 0 6px;
+    font-size:11px;
+    color: var(--foam-dim);
+    opacity:0.6;
+  }
+  footer button{
+    background:none;
+    border:none;
+    color: var(--foam-dim);
+    font-size:11px;
+    text-decoration:underline;
+    text-underline-offset:2px;
+    cursor:pointer;
+    padding:0;
+    font-family: var(--font-body);
+  }
+
+  .greeting{
+    font-size:13.5px;
+    color: var(--foam-dim);
+    padding: 2px 2px 0;
+  }
+  .greeting button{
+    background:none; border:none;
+    color: var(--teal-dim);
+    text-decoration: underline;
+    text-underline-offset:2px;
+    font-size:11px;
+    cursor:pointer;
+    font-family: var(--font-body);
+    margin-left:8px;
+    opacity:0.7;
+  }
+
+  /* ---------- Name modal ---------- */
+  .modal-backdrop{
+    position:fixed; inset:0;
+    background: rgba(7,22,25,0.82);
+    backdrop-filter: blur(6px);
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    z-index: 10;
+    padding: 24px;
+  }
+  .modal-backdrop[hidden]{ display:none; }
+  .modal-card{
+    background: var(--ink);
+    border:1px solid var(--line);
+    border-radius: 22px;
+    padding: 28px 24px;
+    max-width: 380px;
+    width:100%;
+    box-shadow: 0 30px 60px -20px rgba(0,0,0,0.6);
+  }
+  .modal-card h1{
+    font-family: var(--font-display);
+    font-weight:600;
+    font-size:24px;
+    margin:0 0 6px;
+    color: var(--foam);
+  }
+  .modal-card p{
+    font-size:13.5px;
+    color: var(--foam-dim);
+    line-height:1.5;
+    margin:0 0 18px;
+  }
+  .modal-card input{
+    -webkit-appearance:none;
+    appearance:none;
+    width:100%;
+    background: var(--ink-deep);
+    border:1px solid var(--line);
+    border-radius:14px;
+    padding:14px 16px;
+    font-size:16px;
+    font-family: var(--font-body);
+    color: var(--foam);
+    margin-bottom:14px;
+  }
+  .modal-card input:focus{
+    outline:none;
+    border-color: var(--teal);
+  }
+  .modal-card .modal-btn{
+    -webkit-appearance:none;
+    appearance:none;
+    border:none;
+    width:100%;
+    padding:15px;
+    border-radius:14px;
+    font-weight:700;
+    font-size:15px;
+    background: var(--teal);
+    color: var(--ink-deep);
+    cursor:pointer;
+    transition: opacity .2s ease, transform .15s ease;
+  }
+  .modal-card .modal-btn:disabled{
+    opacity:0.4;
+    cursor:not-allowed;
+  }
+  .modal-card .modal-btn:not(:disabled):active{ transform: scale(0.98); }
+</style>
+</head>
+<body>
+
+  <div class="tide-stage" aria-hidden="true">
+    <svg class="wave-back" viewBox="0 0 1000 300" preserveAspectRatio="none">
+      <g class="wave-group">
+        <path class="wave-path back" d="M0,180 C150,140 350,220 500,180 C650,140 850,220 1000,180 L1000,300 L0,300 Z" />
+        <path class="wave-path back" d="M1000,180 C1150,140 1350,220 1500,180 C1650,140 1850,220 2000,180 L2000,300 L1000,300 Z" transform="translate(-1000,0)"/>
+      </g>
+    </svg>
+    <svg class="wave-front" viewBox="0 0 1000 300" preserveAspectRatio="none">
+      <g class="wave-group">
+        <path class="wave-path front" d="M0,210 C180,170 320,250 500,210 C680,170 820,250 1000,210 L1000,300 L0,300 Z" />
+        <path class="wave-path front" d="M1000,210 C1180,170 1320,250 1500,210 C1680,170 1820,250 2000,210 L2000,300 L1000,300 Z" transform="translate(-1000,0)"/>
+      </g>
+    </svg>
+  </div>
+
+  <div class="app">
+    <header>
+      <div class="wordmark">tide<span>.</span></div>
+      <div class="tagline">contraction timer</div>
+    </header>
+
+    <div class="greeting" id="greeting" style="display:none;"></div>
+
+    <div class="stage">
+      <div class="state-label" id="stateLabel">Resting</div>
+      <div class="clock" id="clock">00:00</div>
+      <div class="sub-clock" id="subClock">Tap below when a contraction starts</div>
+    </div>
+
+    <button class="action" id="actionBtn">
+      Start contraction
+      <span class="hint" id="actionHint">Tap the moment it begins</span>
+    </button>
+
+    <div class="undo-row">
+      <button class="undo" id="undoBtn" style="display:none;">Undo last entry</button>
+    </div>
+
+    <div class="stats">
+      <div class="stat">
+        <div class="n" id="avgDur">—</div>
+        <div class="l">Avg length</div>
+      </div>
+      <div class="stat">
+        <div class="n" id="avgGap">—</div>
+        <div class="l">Avg apart</div>
+      </div>
+    </div>
+
+    <section class="log">
+      <div class="log-head">
+        <h2>History</h2>
+        <button class="clear-all" id="clearAll" style="display:none;">Clear all</button>
+      </div>
+      <div class="empty" id="emptyState">No contractions logged yet. Once you start timing, each one will show up here — how long it lasted and how far apart it was from the last.</div>
+      <ul class="entries" id="entries"></ul>
+    </section>
+
+    <footer>
+      <span id="syncStatus">Saved on this device.</span>
+      <button id="backupBtn" type="button">Download backup</button>
+    </footer>
+  </div>
+
+  <div class="modal-backdrop" id="nameModal" hidden>
+    <div class="modal-card">
+      <h1>Welcome to Tide</h1>
+      <p>What should we call you? We'll use it to keep this screen feeling like yours.</p>
+      <input type="text" id="nameInput" placeholder="Your first name" autocomplete="given-name" maxlength="30" />
+      <button class="modal-btn" id="nameSubmit" disabled>Continue</button>
+    </div>
+  </div>
+
+<script>
+(function(){
+  // ---------- Supabase config ----------
+  const SUPABASE_URL = 'https://nreprsizjpqhjzhfwywt.supabase.co';
+  const SUPABASE_KEY = 'sb_publishable_c9ZBm-RlAAnVncCWpjtVow_NXJBEf5x';
+  const supabaseClient = (window.supabase && SUPABASE_URL.indexOf('YOUR_') === -1)
+    ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY)
+    : null;
+
+  const STORAGE_KEY = 'tide_contractions_v1';
+  const NAME_KEY = 'tide_user_name_v1';
+  let entries = [];        // each: { id, start, end, duration, synced }
+  let activeStart = null;
+  let tickHandle = null;
+  let userName = '';
+  let currentUserId = null;
+  let syncing = false;
+
+  const el = {
+    body: document.body,
+    stateLabel: document.getElementById('stateLabel'),
+    clock: document.getElementById('clock'),
+    subClock: document.getElementById('subClock'),
+    actionBtn: document.getElementById('actionBtn'),
+    actionHint: document.getElementById('actionHint'),
+    undoBtn: document.getElementById('undoBtn'),
+    avgDur: document.getElementById('avgDur'),
+    avgGap: document.getElementById('avgGap'),
+    entries: document.getElementById('entries'),
+    emptyState: document.getElementById('emptyState'),
+    clearAll: document.getElementById('clearAll'),
+    greeting: document.getElementById('greeting'),
+    nameModal: document.getElementById('nameModal'),
+    nameInput: document.getElementById('nameInput'),
+    nameSubmit: document.getElementById('nameSubmit'),
+    backupBtn: document.getElementById('backupBtn'),
+    syncStatus: document.getElementById('syncStatus'),
+  };
+
+  function load(){
+    try{
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if(raw){
+        const parsed = JSON.parse(raw);
+        entries = parsed.entries || [];
+        activeStart = parsed.activeStart || null;
+      }
+    }catch(e){
+      // Primary read failed — try the mirror copy before giving up.
+      try{
+        const mirror = localStorage.getItem(STORAGE_KEY + '_mirror');
+        if(mirror){
+          const parsed = JSON.parse(mirror);
+          entries = parsed.entries || [];
+          activeStart = parsed.activeStart || null;
+        }
+      }catch(e2){ /* both copies unreadable, start fresh */ }
+    }
+    try{
+      userName = localStorage.getItem(NAME_KEY) || '';
+    }catch(e){ userName = ''; }
+  }
+
+  function save(){
+    const payload = JSON.stringify({ entries, activeStart, savedAt: Date.now() });
+    // Write to two separate keys so a single corrupted write can't wipe the log.
+    try{ localStorage.setItem(STORAGE_KEY, payload); }catch(e){ /* storage full or unavailable */ }
+    try{ localStorage.setItem(STORAGE_KEY + '_mirror', payload); }catch(e){ /* ignore */ }
+  }
+
+  function saveName(name){
+    userName = name;
+    try{ localStorage.setItem(NAME_KEY, name); }catch(e){ /* ignore */ }
+  }
+
+  function uid(){
+    if(window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    return 'id-' + Date.now() + '-' + Math.random().toString(16).slice(2);
+  }
+
+  function setSyncStatus(text){
+    if(el.syncStatus) el.syncStatus.textContent = text;
+  }
+
+  // ---------- Supabase sync (best-effort; app works fully without it) ----------
+  async function ensureAuth(){
+    if(!supabaseClient) return null;
+    try{
+      const { data: { session } } = await supabaseClient.auth.getSession();
+      if(session && session.user){
+        currentUserId = session.user.id;
+        return currentUserId;
+      }
+      const { data, error } = await supabaseClient.auth.signInAnonymously();
+      if(error){ throw error; }
+      currentUserId = data.user.id;
+      return currentUserId;
+    }catch(e){
+      console.warn('Tide: cloud sync unavailable, staying local-only.', e && e.message);
+      return null;
+    }
+  }
+
+  async function pushEntry(entry){
+    if(!supabaseClient || !currentUserId) return false;
+    try{
+      const { error } = await supabaseClient.from('contractions').insert({
+        id: entry.id,
+        user_id: currentUserId,
+        start_time: new Date(entry.start).toISOString(),
+        end_time: new Date(entry.end).toISOString(),
+        duration_seconds: Math.round(entry.duration/1000)
+      });
+      if(error) throw error;
+      return true;
+    }catch(e){
+      console.warn('Tide: could not sync entry yet, will retry.', e && e.message);
+      return false;
+    }
+  }
+
+  async function deleteRemoteEntry(entryId){
+    if(!supabaseClient || !currentUserId) return;
+    try{
+      await supabaseClient.from('contractions').delete().eq('id', entryId).eq('user_id', currentUserId);
+    }catch(e){ /* best effort */ }
+  }
+
+  async function deleteAllRemote(){
+    if(!supabaseClient || !currentUserId) return;
+    try{
+      await supabaseClient.from('contractions').delete().eq('user_id', currentUserId);
+    }catch(e){ /* best effort */ }
+  }
+
+  async function flushPending(){
+    if(!supabaseClient || !currentUserId || syncing) return;
+    const pending = entries.filter(e => !e.synced);
+    if(pending.length === 0){ setSyncStatus('Synced to your account.'); return; }
+    syncing = true;
+    setSyncStatus('Saving to your account…');
+    for(const entry of pending){
+      const ok = await pushEntry(entry);
+      if(ok) entry.synced = true;
+    }
+    save();
+    syncing = false;
+    const stillPending = entries.some(e => !e.synced);
+    setSyncStatus(stillPending ? 'Saved on this device. Will sync when online.' : 'Synced to your account.');
+  }
+
+  async function initSync(){
+    if(!supabaseClient){
+      setSyncStatus('Saved on this device.');
+      return;
+    }
+    setSyncStatus('Connecting…');
+    const userId = await ensureAuth();
+    if(!userId){
+      setSyncStatus('Saved on this device (offline mode).');
+      return;
+    }
+    // Pull remote history and merge with anything local-only, in case this
+    // account was already used on another device.
+    try{
+      const { data, error } = await supabaseClient
+        .from('contractions')
+        .select('id, start_time, end_time, duration_seconds')
+        .eq('user_id', userId)
+        .order('start_time', { ascending: true });
+      if(error) throw error;
+      const remoteIds = new Set(entries.map(e => e.id));
+      (data || []).forEach(row => {
+        if(!remoteIds.has(row.id)){
+          entries.push({
+            id: row.id,
+            start: new Date(row.start_time).getTime(),
+            end: new Date(row.end_time).getTime(),
+            duration: row.duration_seconds * 1000,
+            synced: true
+          });
+        }
+      });
+      entries.sort((a,b) => a.start - b.start);
+      save();
+      render();
+    }catch(e){
+      console.warn('Tide: could not load cloud history.', e && e.message);
+    }
+    flushPending();
+  }
+
+  function fmt(ms){
+    const totalSec = Math.max(0, Math.floor(ms/1000));
+    const m = Math.floor(totalSec/60);
+    const s = totalSec % 60;
+    return String(m).padStart(2,'0') + ':' + String(s).padStart(2,'0');
+  }
+
+  function fmtShort(ms){
+    const totalSec = Math.max(0, Math.floor(ms/1000));
+    const m = Math.floor(totalSec/60);
+    const s = totalSec % 60;
+    if(m === 0) return s + 's';
+    return m + 'm ' + s + 's';
+  }
+
+  function fmtClockTime(ts){
+    const d = new Date(ts);
+    let h = d.getHours();
+    const m = String(d.getMinutes()).padStart(2,'0');
+    const ampm = h >= 12 ? 'PM' : 'AM';
+    h = h % 12; if(h === 0) h = 12;
+    return h + ':' + m + ' ' + ampm;
+  }
+
+  function renderGreeting(){
+    if(userName){
+      el.greeting.style.display = 'block';
+      el.greeting.innerHTML = 'Hi ' + escapeHtml(userName) + ', <button id="editNameBtn" type="button">change</button>';
+      document.getElementById('editNameBtn').addEventListener('click', openNameModal);
+    } else {
+      el.greeting.style.display = 'none';
+    }
+  }
+
+  function escapeHtml(str){
+    const d = document.createElement('div');
+    d.textContent = str;
+    return d.innerHTML;
+  }
+
+  function openNameModal(){
+    el.nameInput.value = userName || '';
+    el.nameSubmit.disabled = el.nameInput.value.trim().length === 0;
+    el.nameModal.hidden = false;
+    setTimeout(()=> el.nameInput.focus(), 50);
+  }
+
+  function closeNameModal(){
+    el.nameModal.hidden = true;
+  }
+
+  function render(){
+    el.body.classList.toggle('active', !!activeStart);
+
+    if(activeStart){
+      el.stateLabel.textContent = 'Contracting';
+      el.subClock.textContent = 'Tap below the moment it ends';
+      el.actionBtn.firstChild.textContent = 'End contraction ';
+      el.actionHint.textContent = 'Tap the moment it ends';
+    } else {
+      el.stateLabel.textContent = 'Resting';
+      el.actionBtn.firstChild.textContent = 'Start contraction ';
+      el.actionHint.textContent = 'Tap the moment it begins';
+      if(entries.length === 0){
+        el.subClock.textContent = 'Tap below when a contraction starts';
+      } else {
+        const lastEnd = entries[entries.length-1].end;
+        el.subClock.textContent = 'Since last one: ' + fmtShort(Date.now() - lastEnd);
+      }
+    }
+
+    // stats
+    if(entries.length > 0){
+      const avgDurMs = entries.reduce((a,e)=>a+e.duration,0) / entries.length;
+      el.avgDur.textContent = fmt(avgDurMs);
+      const gaps = [];
+      for(let i=1;i<entries.length;i++){
+        gaps.push(entries[i].start - entries[i-1].start);
+      }
+      if(gaps.length > 0){
+        const avgGapMs = gaps.reduce((a,g)=>a+g,0)/gaps.length;
+        el.avgGap.textContent = fmt(avgGapMs);
+      } else {
+        el.avgGap.textContent = '—';
+      }
+    } else {
+      el.avgDur.textContent = '—';
+      el.avgGap.textContent = '—';
+    }
+
+    // history list
+    el.entries.innerHTML = '';
+    if(entries.length === 0){
+      el.emptyState.style.display = 'block';
+      el.clearAll.style.display = 'none';
+    } else {
+      el.emptyState.style.display = 'none';
+      el.clearAll.style.display = 'inline-block';
+      const rows = entries.slice().reverse();
+      rows.forEach((e, idx) => {
+        const realIdx = entries.length - 1 - idx;
+        const gap = realIdx > 0 ? entries[realIdx].start - entries[realIdx-1].start : null;
+        const li = document.createElement('li');
+        li.innerHTML =
+          '<span class="entry-time">' + fmtClockTime(e.start) + '</span>' +
+          '<span class="entry-dur">' + fmt(e.duration) + '</span>' +
+          '<span class="entry-gap">' + (gap !== null ? fmtShort(gap) + ' apart' : '—') + '</span>';
+        el.entries.appendChild(li);
+      });
+    }
+
+    el.undoBtn.style.display = entries.length > 0 ? 'inline-block' : 'none';
+  }
+
+  function tick(){
+    if(activeStart){
+      el.clock.textContent = fmt(Date.now() - activeStart);
+    }
+  }
+
+  function startTicking(){
+    stopTicking();
+    tick();
+    tickHandle = setInterval(tick, 1000);
+  }
+  function stopTicking(){
+    if(tickHandle){ clearInterval(tickHandle); tickHandle = null; }
+  }
+
+  function toggleContraction(){
+    if(!activeStart){
+      activeStart = Date.now();
+      save();
+      startTicking();
+      render();
+    } else {
+      const end = Date.now();
+      const duration = end - activeStart;
+      const entry = { id: uid(), start: activeStart, end, duration, synced: false };
+      entries.push(entry);
+      activeStart = null;
+      stopTicking();
+      el.clock.textContent = '00:00';
+      save();
+      render();
+      flushPending();
+    }
+  }
+
+  function undoLast(){
+    if(activeStart){
+      // cancel the in-progress contraction
+      activeStart = null;
+      stopTicking();
+      el.clock.textContent = '00:00';
+    } else if(entries.length > 0){
+      const removed = entries.pop();
+      if(removed && removed.synced) deleteRemoteEntry(removed.id);
+    }
+    save();
+    render();
+  }
+
+  function clearAll(){
+    if(!confirm('Clear all logged contractions? This can\'t be undone.')) return;
+    entries = [];
+    activeStart = null;
+    stopTicking();
+    el.clock.textContent = '00:00';
+    save();
+    render();
+    deleteAllRemote();
+  }
+
+  function downloadBackup(){
+    const payload = {
+      name: userName,
+      exportedAt: new Date().toISOString(),
+      entries: entries.map(e => ({
+        start: new Date(e.start).toISOString(),
+        end: new Date(e.end).toISOString(),
+        durationSeconds: Math.round(e.duration/1000)
+      }))
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const stamp = new Date().toISOString().slice(0,16).replace(/[:T]/g,'-');
+    a.href = url;
+    a.download = 'tide-contractions-' + stamp + '.json';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+
+  el.actionBtn.addEventListener('click', toggleContraction);
+  el.undoBtn.addEventListener('click', undoLast);
+  el.clearAll.addEventListener('click', clearAll);
+  el.backupBtn.addEventListener('click', downloadBackup);
+
+  el.nameInput.addEventListener('input', () => {
+    el.nameSubmit.disabled = el.nameInput.value.trim().length === 0;
+  });
+  el.nameInput.addEventListener('keydown', (e) => {
+    if(e.key === 'Enter' && !el.nameSubmit.disabled) el.nameSubmit.click();
+  });
+  el.nameSubmit.addEventListener('click', () => {
+    const val = el.nameInput.value.trim();
+    if(!val) return;
+    saveName(val);
+    renderGreeting();
+    closeNameModal();
+  });
+
+  // idle clock ticker for "since last one" subtext when resting
+  setInterval(()=>{ if(!activeStart) render(); }, 15000);
+  // periodic redundant save in case a mutation ever slipped through
+  setInterval(save, 20000);
+  // retry any unsynced entries periodically (handles spotty hospital wifi)
+  setInterval(flushPending, 30000);
+  window.addEventListener('online', flushPending);
+
+  load();
+  renderGreeting();
+  render();
+  if(activeStart){ startTicking(); }
+  if(!userName){ openNameModal(); } else { el.nameModal.hidden = true; }
+  initSync();
+})();
+</script>
+</body>
+</html>
